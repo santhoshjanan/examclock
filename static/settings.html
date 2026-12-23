@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exam settings</title>
+<style>
+  body{font:18px system-ui,sans-serif;max-width:440px;margin:0 auto;padding:20px;color:#14181f;background:#fff}
+  label{display:block;margin:16px 0 6px;font-weight:600}
+  input,button{font:inherit;box-sizing:border-box;width:100%;padding:12px;border:1px solid #767b85;border-radius:8px;background:#fff;color:inherit}
+  .two{display:flex;gap:12px}.two label{flex:1}
+  button{margin-top:20px;font-weight:600}#save{background:#0b6b3a;border-color:#0b6b3a;color:#fff}
+  #msg{min-height:1.5em;font-weight:600}
+</style></head><body>
+<h1>Exam settings</h1><p id="current">Loading…</p>
+<form id="f">
+  <label for="name">Exam name</label><input id="name" maxlength="60" placeholder="Maths Mock 1">
+  <label for="date">Date</label><input id="date" type="date" required>
+  <label for="time">Start time</label><input id="time" type="time" required>
+  <div class="two"><label>Hours<input id="h" type="number" inputmode="numeric" min="0" max="10" value="2"></label>
+  <label>Minutes<input id="m" type="number" inputmode="numeric" min="0" max="59" value="0"></label></div>
+  <button id="save">Save</button><button id="clear" type="button">Clear exam</button>
+</form><p id="msg" role="status"></p>
+<script type="module">
+import { timeOfDay } from "/static/clock.js";
+const $ = id => document.getElementById(id), p = n => String(n).padStart(2, "0");
+const day = d => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+function show(e) {
+  $("current").textContent = e ? `Current exam: ${e.name}, ${new Date(e.startMs).toLocaleDateString()}, ${timeOfDay(e.startMs, e.tz)} to ${timeOfDay(e.startMs + e.durationMin * 60000, e.tz)}` : "No exam set.";
+}
+async function send(method, body) {
+  try {
+    const r = await fetch("/api/exam", { method, body: body && JSON.stringify(body) }), d = await r.json();
+    if (!r.ok) { $("msg").textContent = d.error; return null; }
+    show(d.exam); return d;
+  } catch { $("msg").textContent = "Couldn't reach the clock. Nothing was changed."; return null; }
+}
+$("date").value = day(new Date());
+$("f").onsubmit = async ev => {
+  ev.preventDefault();
+  const start = new Date(`${$("date").value}T${$("time").value}`).getTime(), dur = Number($("h").value) * 60 + Number($("m").value);
+  if (!(dur >= 1 && dur <= 600)) { $("msg").textContent = "Duration must be between 1 minute and 10 hours."; return; }
+  if (start + dur * 60000 < Date.now() && !confirm("This exam has already finished. Save anyway?")) return;
+  if (await send("PUT", { name: $("name").value, startMs: start, durationMin: dur, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }))
+    $("msg").textContent = "Saved. The TV will update in a few seconds.";
+};
+$("clear").onclick = async () => { if (confirm("Clear this exam?") && await send("DELETE")) $("msg").textContent = "Cleared."; };
+const d = await send("GET");
+if (d?.exam) {
+  const e = d.exam, s = new Date(e.startMs);
+  $("name").value = e.name; $("date").value = day(s); $("time").value = p(s.getHours()) + ":" + p(s.getMinutes());
+  $("h").value = Math.floor(e.durationMin / 60); $("m").value = e.durationMin % 60;
+}
+</script></body></html>

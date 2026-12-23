@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Exam clock</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden}
+  body{--fg:#fff;background:#14181f;color:var(--fg);font-family:system-ui,sans-serif;transition:background .3s}
+  body[data-c=yellow]{--fg:#17140a;background:#ffd21f} body[data-c=red]{background:#c4161c} body[data-c=green]{background:#0b6b3a}
+  #face{box-sizing:border-box;height:100vh;padding:4vh 4vw;display:flex;flex-direction:column;justify-content:space-between;text-align:center}
+  .row{display:flex;justify-content:space-between;gap:4vw;font-size:3vw;font-weight:600;white-space:nowrap}
+  #name{overflow:hidden;text-overflow:ellipsis}
+  #label{font-size:3.6vw;margin-bottom:1vw;min-height:1.2em}
+  #digits{font-size:19vw;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
+  #digits.long{font-size:14vw}
+  #bar{height:4vw;margin-top:3vw;border:.4vw solid var(--fg);border-radius:1vw;overflow:hidden}
+  #fill{height:100%;background:var(--fg)}
+  .none #bar,.none #foot,.none #now{visibility:hidden}
+  #go{position:fixed;inset:0;width:100%;border:0;background:#14181f;color:#fff;font:700 6vw system-ui,sans-serif}
+  #awake{position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:.01}
+</style></head>
+<body><div id="face">
+  <div class="row"><span id="name"></span><span id="now"></span></div>
+  <div><div id="label"></div><div id="digits"></div><div id="bar"><div id="fill"></div></div></div>
+  <div class="row" id="foot"><span id="starts"></span><span id="ends"></span></div>
+</div>
+<video id="awake" muted playsinline></video>
+<button id="go" autofocus>Press OK to start</button>
+<script type="module">
+import { viewAt, alertsBetween, timeOfDay, play } from "/static/clock.js";
+const $ = id => document.getElementById(id);
+let exam = null, offset = 0, synced = false, prev = null, ctx = null;
+const fired = new Set(), now = () => Date.now() + offset;
+
+async function poll() {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 4000);
+  try {
+    const a = Date.now(), r = await fetch("/api/exam", { signal: c.signal });
+    if (!r.ok) throw 0;
+    const d = await r.json(), b = Date.now();
+    if (!synced || b - a < 1000) { offset = d.nowMs - (a + b) / 2; synced = true; }
+    exam = d.exam;
+  } catch {} finally { clearTimeout(t); setTimeout(poll, 5000); }
+}
+function tick() {
+  const t = now(), v = viewAt(exam, t), none = v.phase === "none";
+  document.body.dataset.c = v.background;
+  $("face").className = v.phase;
+  $("name").textContent = exam ? exam.name : "";
+  $("now").textContent = "Now " + timeOfDay(t, exam?.tz);
+  $("label").textContent = v.label;
+  $("digits").textContent = none ? timeOfDay(t) : v.digits;
+  $("digits").classList.toggle("long", $("digits").textContent.length > 7);
+  $("fill").style.width = v.bar * 100 + "%";
+  if (exam) {
+    $("starts").textContent = "Starts " + timeOfDay(exam.startMs, exam.tz);
+    $("ends").textContent = "Finishes " + timeOfDay(exam.startMs + exam.durationMin * 60000, exam.tz);
+  }
+  if (ctx && prev !== null) for (const n of alertsBetween(exam, prev, t)) {
+    const k = `${exam.startMs}/${exam.durationMin}/${n}`;
+    if (!fired.has(k)) { fired.add(k); ctx.resume(); play(ctx, n); }
+  }
+  prev = t;
+}
+async function lock() { try { await navigator.wakeLock.request("screen"); } catch {} }
+function keepAwake() {
+  lock();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { lock(); $("awake").play().catch(() => {}); } });
+  try { // A tiny playing video, for when the wake lock is unavailable (it needs https)
+    const c = document.createElement("canvas"); c.width = c.height = 16;
+    const g = c.getContext("2d"); let i = 0;
+    setInterval(() => { g.fillStyle = i++ % 2 ? "#000" : "#111"; g.fillRect(0, 0, 16, 16); }, 500);
+    $("awake").srcObject = c.captureStream(2); $("awake").play().catch(() => {});
+  } catch {}
+}
+function go() {
+  if (ctx) return;
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume(); play(ctx, "test"); $("go").remove(); keepAwake();
+}
+$("go").onclick = go; addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+$("go").focus(); poll(); tick(); setInterval(tick, 250);
+</script></body></html>

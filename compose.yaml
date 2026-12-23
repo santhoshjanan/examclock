@@ -1,0 +1,12 @@
+services:
+  examclock:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # change the first number if 8080 is taken on the Pi
+    volumes:
+      - exam-data:/data
+
+volumes:
+  exam-data:
